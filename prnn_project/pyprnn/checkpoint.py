@@ -84,4 +84,5 @@ def load_model(weights: str, material_factory: MaterialSpec) -> PRNNSequence:
         model = _load_legacy_checkpoint(state, material_factory)
 
     model.eval().requires_grad_(False)
+    model.fuse_for_inference()
     return model.script_neural_layers()

@@ -16,7 +16,17 @@ import torch.nn as nn
 from torch import Tensor
 
 from .interfaces import Decoder, Encoder, PRNN
-from .layers import DecoderFactory, EncoderFactory
+from .layers import (
+    ConsistentDecoder,
+    ConsistentEncoder,
+    DecoderFactory,
+    DenseLayer,
+    EncoderFactory,
+    FusedLinearDecoder,
+    LinearEncoder,
+    PointLayer,
+    SparseLayer,
+)
 from .material import MaterialLayer, MaterialLayerContext, MaterialSpec
 
 
@@ -357,6 +367,59 @@ class PRNNSequence(PRNN):
         self._online = None
         self._online_count = None
         self._trial_input = None
+
+    def fuse_for_inference(self) -> "PRNNSequence":
+        """
+        Pre-fuses encoder and decoder weights into equivalent dense F.linear layers
+        for fast CPU inference in eval() mode without changing numerical outputs.
+        """
+        enc = self.cell.encoder
+        dec = self.cell.decoder
+        dim = self.cell.output_size
+        np_count = self.cell.num_material_points
+
+        with torch.no_grad():
+            w_dec: Optional[Tensor] = None
+            if isinstance(dec, DenseLayer):
+                w_dec = dec.effective_weights()
+            elif isinstance(dec, SparseLayer):
+                w = dec.effective_weights()  # [dim, Np]
+                w_dec = torch.zeros((dim, np_count, dim), dtype=w.dtype, device=w.device)
+                idx = torch.arange(dim, device=w.device)
+                w_dec[idx, :, idx] = w
+                w_dec = w_dec.reshape(dim, np_count * dim)
+            elif isinstance(dec, PointLayer):
+                w = dec.effective_weights()  # [Np, 1]
+                w_dec = torch.zeros((dim, np_count, dim), dtype=w.dtype, device=w.device)
+                idx = torch.arange(dim, device=w.device)
+                w_dec[idx, :, idx] = w.squeeze(-1).unsqueeze(0)
+                w_dec = w_dec.reshape(dim, np_count * dim)
+            elif isinstance(dec, ConsistentDecoder) and isinstance(enc, ConsistentEncoder):
+                blocks = dec.volume_weights().unsqueeze(-1) * enc.E_raw.transpose(-2, -1)
+                w_dec = blocks.permute(1, 0, 2).reshape(dim, np_count * dim)
+
+            if w_dec is not None:
+                bias = getattr(dec, "bias", None)
+                norm_flag = getattr(dec, "normalize_weights", None)
+                self.cell.decoder = FusedLinearDecoder(
+                    w_dec, bias=bias, normalize_weights=norm_flag
+                )
+
+            if isinstance(enc, ConsistentEncoder):
+                fused_enc = LinearEncoder(
+                    in_features=self.cell.input_size,
+                    out_features=self.cell.latent_size,
+                    bias=False,
+                    device=enc.E_raw.device,
+                    dtype=enc.E_raw.dtype,
+                )
+                fused_enc.linear.weight.copy_(
+                    enc.E_raw.reshape(np_count * self.cell.input_size, self.cell.input_size)
+                )
+                fused_enc.requires_grad_(False)
+                self.cell.encoder = fused_enc
+
+        return self
 
     def script_neural_layers(self) -> "PRNNSequence":
         """

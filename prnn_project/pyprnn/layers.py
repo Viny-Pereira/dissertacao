@@ -432,6 +432,53 @@ class ConsistentDecoder(Decoder):
         return macro_stress, weighted_values.reshape(batch_size, -1)
 
 
+class FusedLinearDecoder(Decoder):
+    """
+    Pre-fused dense linear decoder for fast eval/Jive inference.
+    Replaces DenseLayer, SparseLayer, PointLayer, or ConsistentDecoder after training
+    so all architectures run as a single BLAS F.linear call.
+    """
+
+    def __init__(
+        self,
+        weight: Tensor,
+        bias: Optional[Tensor] = None,
+        normalize_weights: Optional[bool] = None,
+    ):
+        super().__init__()
+        self.register_buffer("weight", weight.detach().clone())
+        self.bias: Optional[Tensor]
+        if bias is not None:
+            self.register_buffer("bias", bias.detach().clone())
+        else:
+            self.register_buffer("bias", None)
+        self.normalize_weights = normalize_weights
+
+    def forward(
+        self,
+        micro_stress: Tensor,
+        scalar: float = 1.0,
+        e_raw: Optional[Tensor] = None,
+    ) -> Tensor:
+        if scalar != 1.0:
+            return F.linear(micro_stress, scalar * self.weight, self.bias)
+        return F.linear(micro_stress, self.weight, self.bias)
+
+    def get_latent(
+        self,
+        micro_stress: Tensor,
+        scalar: float = 1.0,
+        e_raw: Optional[Tensor] = None,
+    ) -> tuple[Tensor, Tensor]:
+        batch_size = micro_stress.size(0)
+        w = scalar * self.weight if scalar != 1.0 else self.weight
+        weighted_values = micro_stress.unsqueeze(1) * w.unsqueeze(0)
+        output = weighted_values.sum(dim=2)
+        if self.bias is not None:
+            output = output + self.bias
+        return output, weighted_values.reshape(batch_size, -1)
+
+
 class DecoderFactory:
     """
     Factory to instantiate homogenization layers based on configuration strings.
