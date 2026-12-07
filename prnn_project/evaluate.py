@@ -3,10 +3,10 @@ import torch
 import numpy as np
 from torch.utils.data import DataLoader, Subset
 
-from prnn.constitutive import J2Material3DVectorized
-from dissertacao.prnn_project.prnn.prnn import PRNNCell, PRNNSequence
-from prnn.utils import StressStrainDataset, Trainer, inspect_human_readable_weights
-from prnn.visualization import plot_publication_prnn
+from pyprnn.constitutive import J2Material3DVectorized
+from pyprnn.prnn import PRNNCell, PRNNSequence
+from pyprnn.utils import StressStrainDataset, Trainer, inspect_human_readable_weights
+from pyprnn.visualization import plot_publication_prnn
 
 
 def main():

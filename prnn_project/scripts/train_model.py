@@ -9,9 +9,9 @@ import random
 import os
 
 # Import modules from our custom 'prnn' package
-from prnn.constitutive import J2Material3DVectorized
-from dissertacao.prnn_project.prnn.prnn import PRNNCell, PRNNSequence
-from prnn.utils import StressStrainDataset, train_and_save_model, plot_convergence_from_csv
+from pyprnn.constitutive import J2Material3DVectorized
+from pyprnn.prnn import PRNNCell, PRNNSequence
+from pyprnn.utils import StressStrainDataset, train_and_save_model, plot_convergence_from_csv
 
 
 def main() -> None:

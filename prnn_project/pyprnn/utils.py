@@ -8,10 +8,8 @@ import time
 import copy
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.utils.data import Dataset
 from typing import Any, Optional, List, Tuple
 
@@ -95,10 +93,10 @@ class RelativeError(nn.Module):
         self.eps = eps
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
+        """Computes the mean relative L2 error with a minimum norm floor `self.eps`."""
         numerator = torch.norm(y_pred - y_true, dim=-1)
-        denominator = torch.clamp(torch.norm(y_true, dim=-1), min=1.0)
+        denominator = torch.clamp(torch.norm(y_true, dim=-1), min=self.eps)
         return torch.mean(numerator / denominator)
-    
 
 class RobustRelativeError(nn.Module):
     """
@@ -397,81 +395,6 @@ def train_and_save_model(
     return trainer, total_time_sec, epochs_run
 
 
-def plot_convergence_from_csv(csv_path: str, ignore_initial: int = 100) -> None:
-    """
-    Reads convergence history from a CSV file and plots the full 
-    history alongside a zoomed-in version omitting the initial noisy epochs.
-    """
-    print(f"Reading convergence history from: {csv_path}")
-    
-    data = np.loadtxt(csv_path, delimiter=',', comments='#')
-    
-    train_losses = data[:, 0]
-    val_losses = data[:, 1]
-    total_epochs = len(train_losses)
-    
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-
-    # Plot 1: Full History
-    ax1.plot(train_losses, label='Training', color='#1f77b4', linewidth=1.5)
-    ax1.plot(val_losses, label='Validation', color='#ff7f0e', linewidth=1.5)
-    
-    ax1.set_yscale('log')
-    ax1.set_title('Convergence (Full History)')
-    ax1.set_xlabel('Epoch')
-    ax1.set_ylabel(r'MSE [MPa$^2$]')
-    ax1.legend()
-    ax1.grid(True, which="both", ls="--", alpha=0.5)
-
-    # Plot 2: Zoomed (Initial Cutoff)
-    if total_epochs > ignore_initial:
-        zoom_epochs = range(ignore_initial, total_epochs)
-        
-        ax2.plot(zoom_epochs, train_losses[ignore_initial:], label='Training', color='#1f77b4', linewidth=1.5)
-        ax2.plot(zoom_epochs, val_losses[ignore_initial:], label='Validation', color='#ff7f0e', linewidth=1.5)
-        
-        ax2.set_yscale('log')
-        ax2.set_title(f'Convergence (From Epoch {ignore_initial})')
-        ax2.set_xlabel('Epoch')
-        ax2.set_ylabel(r'MSE [MPa$^2$]')
-        ax2.legend()
-        ax2.grid(True, which="both", ls="--", alpha=0.5)
-    else:
-        ax2.text(0.5, 0.5, 'Training too short for zoom', ha='center', va='center')
-        ax2.axis('off')
-
-    plt.tight_layout()
-    plt.show()
-
-
-def plot_stress_strain_comparison(strain_seq: np.ndarray, stress_true: np.ndarray, 
-                                  stress_pred: np.ndarray, sample_idx: int = 0, 
-                                  component: int = 0) -> None:
-    """
-    Plota a curva de tensão x deformação comparando o RVE original com a PRNN.
-    component: 0 -> 11, 1 -> 22, 2 -> 33, 3 -> 12, 4 -> 23, 5 -> 13
-    """
-    comp_names = [r"\sigma_{11}", r"\sigma_{22}", r"\sigma_{33}", r"\tau_{12}", r"\tau_{23}", r"\tau_{13}"]
-    strain_names = [r"\varepsilon_{11}", r"\varepsilon_{22}", r"\varepsilon_{33}", r"\gamma_{12}", r"\gamma_{23}", r"\gamma_{13}"]
-
-    eps = strain_seq[sample_idx, :, component]
-    sig_true = stress_true[sample_idx, :, component]
-    sig_pred = stress_pred[sample_idx, :, component]
-
-    plt.figure(figsize=(7, 5))
-    plt.plot(eps, sig_true, 'k-', linewidth=2.0, label='Ground Truth (RVE/Abaqus)')
-    plt.plot(eps, sig_pred, 'r--', linewidth=2.0, label='PRNN Prediction')
-
-    plt.xlabel(f"${strain_names[component]}$")
-    plt.ylabel(f"${comp_names[component]}$ [MPa]")
-    plt.title(f"Response Comparison - Trajectory {sample_idx}")
-    plt.grid(True, ls="--", alpha=0.5)
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
-
-
-
 def inspect_human_readable_weights(cell: Any, num_points: Optional[int] = None) -> None:
     """
     Prints trained Encoder and Decoder weights in human-readable algebraic form,
@@ -549,3 +472,109 @@ def inspect_human_readable_weights(cell: Any, num_points: Optional[int] = None) 
                     print(f" Linha {i + 1} | {row_str}")
 
     print("=" * 78 + "\n")
+
+
+def inspect_checkpoint_structure(
+    weight_path: str,
+    materials: Optional[Any] = None,
+    show_matrices: bool = False,
+) -> dict:
+    """
+    Inspects the complete internal structure of a saved checkpoint file (.pth / .pt),
+    displaying root keys, architectural metadata ('config'), material phases, training
+    metrics, and shapes/dtypes of all tensors stored in the state_dicts.
+
+    Args:
+        weight_path: Path to the trained checkpoint file.
+        materials: Optional ConstitutiveModel or MaterialFactory instance if you want
+            to reconstruct the network and also print the E^(k) and W^(k) matrices.
+        show_matrices: If True and `materials` is provided, invokes
+            `inspect_human_readable_weights` at the end.
+
+    Returns:
+        Raw dictionary loaded from the checkpoint file.
+    """
+    if not os.path.exists(weight_path):
+        raise FileNotFoundError(f"Checkpoint file not found: {weight_path}")
+
+    try:
+        ckpt = torch.load(weight_path, map_location="cpu", weights_only=True)
+    except Exception:
+        ckpt = torch.load(weight_path, map_location="cpu", weights_only=False)
+
+    file_size_kb = os.path.getsize(weight_path) / 1024.0
+    print("\n" + "=" * 82)
+    print(f"CHECKPOINT FILE STRUCTURE: {weight_path} ({file_size_kb:.2f} KB)")
+    print("=" * 82)
+
+    # 1. Root-level keys
+    if isinstance(ckpt, dict):
+        print("\n[1] ROOT-LEVEL KEYS:")
+        for k, v in ckpt.items():
+            type_name = type(v).__name__
+            if isinstance(v, dict):
+                detail = f"{len(v)} entries"
+            elif isinstance(v, torch.Tensor):
+                detail = f"Tensor {tuple(v.shape)} ({v.dtype})"
+            else:
+                detail = repr(v)
+            print(f"  - {k:<22} : {type_name:<14} | {detail}")
+    else:
+        print(f"Unexpected root format: {type(ckpt)}")
+        return {"raw": ckpt}
+
+    # 2. Architectural Metadata ('config')
+    print("\n[2] ARCHITECTURAL METADATA ('config'):")
+    if "config" in ckpt and isinstance(ckpt["config"], dict):
+        cfg = ckpt["config"]
+        for k, v in cfg.items():
+            if k == "phases":
+                print(f"  - phases ({len(v)} phase(s)):")
+                for phase in v:
+                    print(f"      * {phase}")
+            else:
+                print(f"  - {k:<22} : {v}")
+    else:
+        print("  [WARNING] 'config' key missing (legacy fc1/fc2 checkpoint format).")
+
+    # 3. Tensors inside best_state_dict / model_state_dict
+    state_key = (
+        "best_state_dict"
+        if "best_state_dict" in ckpt and ckpt["best_state_dict"] is not None
+        else ("model_state_dict" if "model_state_dict" in ckpt else None)
+    )
+    state_dict = ckpt[state_key] if state_key is not None else ckpt
+
+    print(f"\n[3] STORED TENSORS ({state_key or 'root'} - {type(state_dict).__name__}):")
+    total_params = 0
+    for name, tensor in state_dict.items():
+        if isinstance(tensor, torch.Tensor):
+            n_el = tensor.numel()
+            total_params += n_el
+            t_min = tensor.min().item()
+            t_max = tensor.max().item()
+            print(
+                f"  - {name:<32} | shape: {str(tuple(tensor.shape)):<14} | "
+                f"{str(tensor.dtype):<13} | min={t_min:+.4e}, max={t_max:+.4e}"
+            )
+    print(f"  >> Total scalar parameters stored: {total_params}")
+
+    # 4. Training Metrics and Optimizer State
+    print("\n[4] TRAINING HISTORY & OPTIMIZER:")
+    print(f"  - Final saved epoch       : {ckpt.get('epoch', 'N/A')}")
+    best_val = ckpt.get("best_val", None)
+    if isinstance(best_val, (int, float)):
+        print(f"  - Best validation loss    : {best_val:.6e}")
+    else:
+        print(f"  - Best validation loss    : {best_val}")
+    print(f"  - Optimizer state saved   : {'Yes' if 'optimizer_state_dict' in ckpt else 'No'}")
+    print("=" * 82 + "\n")
+
+    # 5. Optional reconstruction + human-readable weight matrices
+    if show_matrices and materials is not None:
+        from .checkpoint import load_model
+
+        model = load_model(weight_path, material_factory=materials)
+        inspect_human_readable_weights(model.cell)
+
+    return ckpt

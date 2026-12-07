@@ -6,10 +6,10 @@ import numpy as np
 import torch
 
 from config import MaterialPhaseConfig, SimulationConfig
-from prnn.constitutive import Elastic3DVectorized, J2Material3DVectorized
-from prnn.material import MaterialSpec
-from prnn.prnn import PRNNCell, PRNNSequence
-from prnn.utils import StressStrainDataset, Trainer
+from pyprnn.constitutive import Elastic3DVectorized, J2Material3DVectorized
+from pyprnn.material import MaterialSpec
+from pyprnn.prnn import PRNNCell, PRNNSequence
+from pyprnn.utils import StressStrainDataset, Trainer
 
 
 def build_materials(cfg: SimulationConfig) -> MaterialSpec:
@@ -199,13 +199,15 @@ def main() -> None:
     os.makedirs(output_dir, exist_ok=True)
 
     pontos_para_testar = [x + 1 for x in range(10)]
+    #pontos_para_testar = [5]
     seeds = [1, 7, 12, 24, 30, 42, 51, 68, 77, 100]
+    #seeds = [1]
 
     # Alterne facilmente entre as topologias:
-    # encoder, decoder, norm_w = "linear", "sparse", True
-    # encoder, decoder, norm_w = "linear", "point", False
-    # encoder, decoder, norm_w = "linear", "dense", False
-    encoder, decoder, norm_w = "consistent", "consistent", True
+    #encoder, decoder, norm_w = "linear", "dense", False
+    encoder, decoder, norm_w = "linear", "sparse", False
+    #encoder, decoder, norm_w = "linear", "point", False
+    #encoder, decoder, norm_w = "consistent", "consistent", True
 
     max_workers = len(pontos_para_testar)
     for seed in seeds:

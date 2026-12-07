@@ -38,9 +38,28 @@ class ConstitutiveModel(nn.Module, ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def commit(self) -> None:
+    def tangent(self, micro_strain: Tensor) -> Tensor:
+        """
+        Computes the consistent algorithmic tangent stiffness tensor d(sigma)/d(epsilon)
+        for a given trial local strain without mutating committed history states.
+
+        Args:
+            micro_strain: Trial strain tensor of shape [total_points, tensor_components].
+
+        Returns:
+            Algorithmic tangent stiffness tensor of shape
+            [total_points, tensor_components, tensor_components].
+        """
+        raise NotImplementedError
+
+    @abstractmethod
+    def commit(self, keep_graph: bool = False) -> None:
         """
         Commits the converged internal history variables for the next time step.
+
+        Args:
+            keep_graph: If True, retains autograd history across time steps for BPTT
+                training. If False, detaches state tensors for online inference.
         """
         raise NotImplementedError
 

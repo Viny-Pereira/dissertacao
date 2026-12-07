@@ -19,14 +19,14 @@ from torch.utils.data import DataLoader, Subset
 # Ensures `prnn` package is importable regardless of working directory
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from prnn import (
+from pyprnn import (
     J2Material3DVectorized,
     RelativeError,
     RobustRelativeError,
     StressStrainDataset,
     load_model,
 )
-from prnn.material import MaterialSpec
+from pyprnn.material import MaterialSpec
 from prnn.visualize import plot_publication_prnn
 
 
