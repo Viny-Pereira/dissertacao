@@ -81,11 +81,8 @@ class ConsistentEncoder(Encoder):
         self.E_raw = nn.Parameter(e_init + perturbation)
 
     def forward(self, macro_strain: Tensor) -> Tensor:
-        batch_size = macro_strain.size(0)
-        macro_expanded = macro_strain.unsqueeze(1).unsqueeze(-1)  # [batch, 1, dim, 1]
-        e_expanded = self.E_raw.unsqueeze(0)                      # [1, Np, dim, dim]
-        micro_strain = torch.matmul(e_expanded, macro_expanded).squeeze(-1)  # [batch, Np, dim]
-        return micro_strain.reshape(batch_size, self.num_points * self.dim)
+        w_enc = self.E_raw.reshape(self.num_points * self.dim, self.dim)
+        return F.linear(macro_strain, w_enc)
 
 
 class EncoderFactory:
@@ -397,17 +394,10 @@ class ConsistentDecoder(Decoder):
         if e_raw is None:
             raise ValueError("ConsistentDecoder requires 'e_raw' from ConsistentEncoder in forward()")
 
-        batch_size = micro_stress.size(0)
-        stress_blocked = micro_stress.view(batch_size, self.num_points, self.dim).unsqueeze(-1)
-        e_t = e_raw.transpose(-2, -1).unsqueeze(0)  # [1, Np, dim, dim]
-        pulled_stress = torch.matmul(e_t, stress_blocked).squeeze(-1)  # [batch, Np, dim]
-
-        w = (scalar * self.volume_weights()).unsqueeze(0)  # [1, Np, 1]
-        macro_stress = (pulled_stress * w).sum(dim=1)
-
-        if self.bias is not None:
-            macro_stress = macro_stress + self.bias
-        return macro_stress
+        w = (scalar * self.volume_weights()).unsqueeze(-1)  # [Np, 1, 1]
+        blocks = w * e_raw.transpose(-2, -1)                # [Np, dim, dim]
+        w_dec = blocks.permute(1, 0, 2).reshape(self.dim, self.num_points * self.dim)
+        return F.linear(micro_stress, w_dec, self.bias)
 
     def get_latent(
         self,
